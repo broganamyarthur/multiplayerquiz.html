@@ -19,6 +19,9 @@ param location string = resourceGroup().location
 ])
 param environmentName string
 
+@description('Region for the database. Can differ from the app if a database size is unavailable in the main region.')
+param databaseLocation string = location
+
 @description('Set to true once an image has been pushed to the registry.')
 param deployApp bool = false
 
@@ -71,7 +74,7 @@ module database 'modules/database.bicep' = {
   name: 'database'
   params: {
     serverName: 'psql-quiz-${environmentName}-${suffix}'
-    location: location
+    location: databaseLocation
     tags: tags
     adminPassword: postgresAdminPassword
   }
