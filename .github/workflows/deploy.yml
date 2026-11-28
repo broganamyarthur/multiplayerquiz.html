@@ -47,7 +47,7 @@ jobs:
       # Fail the pipeline on fixable HIGH or CRITICAL vulnerabilities in the image
       # (operating system packages as well as Python packages).
       - name: Scan image with Trivy
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: quiz-app:${{ github.sha }}
           format: table
