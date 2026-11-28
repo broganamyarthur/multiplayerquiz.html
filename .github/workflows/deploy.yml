@@ -1,0 +1,91 @@
+# Deployment pipeline: every merge to main is tested, built once, scanned,
+# deployed to staging automatically, then to production after manual approval.
+#
+#   Continuous Integration: tests and scans on every change (ci.yml, security.yml, and here)
+#   Continuous Delivery:    every change is ready to release; a person approves production
+#   (Continuous Deployment would remove that approval and release automatically.)
+
+name: Deploy
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:   # lets you run it by hand from the Actions tab
+
+# Only one deployment at a time; a newer one waits rather than cancelling a running one.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install dependencies
+        run: pip install -r requirements.txt pytest
+      - name: Run tests
+        run: pytest -q
+
+  build:
+    name: Build and scan image
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t quiz-app:${{ github.sha }} .
+
+      # Fail the pipeline on fixable HIGH or CRITICAL vulnerabilities in the image
+      # (operating system packages as well as Python packages).
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: quiz-app:${{ github.sha }}
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Save image for the deploy jobs
+        run: docker save quiz-app:${{ github.sha }} | gzip > image.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image
+          path: image.tar.gz
+          retention-days: 7
+
+  staging:
+    name: Deploy to staging
+    needs: build
+    permissions:
+      id-token: write   # lets the deploy job sign in to Azure with OIDC
+      contents: read
+    uses: ./.github/workflows/deploy-environment.yml
+    with:
+      github-environment: staging
+      bicep-environment: staging
+      resource-group: rg-quiz-staging
+    secrets: inherit
+
+  production:
+    name: Deploy to production
+    needs: staging
+    permissions:
+      id-token: write   # lets the deploy job sign in to Azure with OIDC
+      contents: read
+    uses: ./.github/workflows/deploy-environment.yml
+    with:
+      github-environment: production
+      bicep-environment: prod
+      resource-group: rg-quiz-prod
+    secrets: inherit

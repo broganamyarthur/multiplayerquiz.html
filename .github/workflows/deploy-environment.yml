@@ -1,0 +1,101 @@
+# Reusable deploy steps, called once for staging and once for production.
+# Signs in to Azure with OIDC (no stored passwords), applies the Bicep, pushes the
+# image built earlier in the pipeline, deploys it, then checks /healthz.
+
+name: Deploy to an environment
+
+on:
+  workflow_call:
+    inputs:
+      github-environment:
+        required: true
+        type: string
+      bicep-environment:
+        required: true
+        type: string
+      resource-group:
+        required: true
+        type: string
+
+permissions:
+  id-token: write   # needed to request the OIDC token for Azure
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-latest
+    # The environment decides which secrets are available, and production waits for approval.
+    environment:
+      name: ${{ inputs.github-environment }}
+      url: ${{ steps.app.outputs.url }}
+    env:
+      ENVIRONMENT_NAME: ${{ inputs.bicep-environment }}
+      RESOURCE_GROUP: ${{ inputs.resource-group }}
+      POSTGRES_ADMIN_PASSWORD: ${{ secrets.POSTGRES_ADMIN_PASSWORD }}
+      SECRET_KEY: ${{ secrets.SECRET_KEY }}
+      ADMIN_PASSWORD_HASH: ${{ secrets.ADMIN_PASSWORD_HASH }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sign in to Azure (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Create resource group
+        run: az group create --name "$RESOURCE_GROUP" --location uksouth --output none
+
+      - name: Infrastructure (registry, database, logs, app environment)
+        env:
+          DEPLOY_APP: 'false'
+        run: |
+          az deployment group create --resource-group "$RESOURCE_GROUP" \
+            --name infrastructure --parameters infra/main.bicepparam --output none
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: image
+
+      - name: Push image to this environment's registry
+        id: image
+        run: |
+          ACR=$(az acr list --resource-group "$RESOURCE_GROUP" --query "[0].loginServer" -o tsv)
+          IMAGE="$ACR/quiz-app:${{ github.sha }}"
+          docker load < image.tar.gz
+          docker tag "quiz-app:${{ github.sha }}" "$IMAGE"
+          az acr login --name "${ACR%%.*}"
+          docker push "$IMAGE"
+          echo "ref=$IMAGE" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy the app (creates a new immutable revision)
+        env:
+          DEPLOY_APP: 'true'
+          CONTAINER_IMAGE: ${{ steps.image.outputs.ref }}
+        run: |
+          az deployment group create --resource-group "$RESOURCE_GROUP" \
+            --name app --parameters infra/main.bicepparam --output none
+
+      - name: Get the app's address
+        id: app
+        run: |
+          FQDN=$(az containerapp show --name "ca-quiz-$ENVIRONMENT_NAME" \
+            --resource-group "$RESOURCE_GROUP" --query properties.configuration.ingress.fqdn -o tsv)
+          echo "url=https://$FQDN" >> "$GITHUB_OUTPUT"
+
+      # Smoke test: the new version must answer its health check, or the pipeline fails.
+      - name: Smoke test /healthz
+        run: |
+          for attempt in $(seq 1 12); do
+            if curl --fail --silent --show-error "${{ steps.app.outputs.url }}/healthz"; then
+              echo ""
+              echo "Healthy after $attempt attempt(s)"
+              exit 0
+            fi
+            echo "Not healthy yet, waiting 15 seconds..."
+            sleep 15
+          done
+          echo "The app did not become healthy" >&2
+          exit 1
