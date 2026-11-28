@@ -53,7 +53,7 @@ jobs:
           DEPLOY_APP: 'false'
         run: |
           az deployment group create --resource-group "$RESOURCE_GROUP" \
-            --name infrastructure --parameters infra/main.bicepparam --output none
+            --name "infrastructure-${{ github.run_id }}" --parameters infra/main.bicepparam --output none
 
       - uses: actions/download-artifact@v4
         with:
@@ -76,7 +76,7 @@ jobs:
           CONTAINER_IMAGE: ${{ steps.image.outputs.ref }}
         run: |
           az deployment group create --resource-group "$RESOURCE_GROUP" \
-            --name app --parameters infra/main.bicepparam --output none
+            --name "app-${{ github.run_id }}" --parameters infra/main.bicepparam --output none
 
       - name: Get the app's address
         id: app
