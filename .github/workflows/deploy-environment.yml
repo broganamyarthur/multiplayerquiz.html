@@ -50,10 +50,12 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Create resource group
-        run: az group create --name "$RESOURCE_GROUP" --location "$LOCATION" --output none
+      - name: Create resource groups
+        run: |
+          az group create --name rg-quiz-shared --location "$LOCATION" --output none
+          az group create --name "$RESOURCE_GROUP" --location "$LOCATION" --output none
 
-      - name: Infrastructure (registry, database, logs, app environment)
+      - name: Infrastructure (registry, database, shared app environment and logs)
         env:
           DEPLOY_APP: 'false'
         run: |

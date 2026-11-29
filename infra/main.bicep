@@ -1,7 +1,9 @@
-// Infrastructure for the quiz web app, deployed to one resource group.
+// Infrastructure for the quiz web app. Each environment (staging, prod) gets its own
+// resource group; the Container Apps environment and logs live in a shared group
+// because the subscription allows only one Container Apps environment.
 //
 // Deploy in two passes:
-//   1. deployApp=false creates the registry, database, logs and app environment.
+//   1. deployApp=false creates the registry, database, and shared app environment.
 //   2. Push the Docker image to the registry, then deploy with deployApp=true.
 //
 // Secrets are passed in as secure parameters (from environment variables or
@@ -21,6 +23,9 @@ param environmentName string
 
 @description('Region for the database. Can differ from the app if a database size is unavailable in the main region.')
 param databaseLocation string = location
+
+@description('Resource group holding the shared Container Apps environment and logs. Must already exist.')
+param sharedResourceGroupName string = 'rg-quiz-shared'
 
 @description('Set to true once an image has been pushed to the registry.')
 param deployApp bool = false
@@ -52,12 +57,15 @@ var tags = {
   environment: environmentName
 }
 
-module monitoring 'modules/monitoring.bicep' = {
-  name: 'monitoring'
+module shared 'modules/shared.bicep' = {
+  name: 'shared-${environmentName}'
+  scope: resourceGroup(sharedResourceGroupName)
   params: {
-    name: 'log-quiz-${environmentName}'
     location: location
-    tags: tags
+    tags: {
+      project: 'quiz-web-app'
+      environment: 'shared'
+    }
   }
 }
 
@@ -86,7 +94,7 @@ module app 'modules/app.bicep' = {
     environmentName: environmentName
     location: location
     tags: tags
-    logAnalyticsWorkspaceName: monitoring.outputs.name
+    managedEnvironmentId: shared.outputs.managedEnvironmentId
     registryName: registry.outputs.name
     deployApp: deployApp
     containerImage: containerImage
