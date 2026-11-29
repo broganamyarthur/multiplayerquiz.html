@@ -16,6 +16,10 @@ on:
       resource-group:
         required: true
         type: string
+      location:
+        description: Azure region for this environment's resource group and app
+        required: true
+        type: string
 
 permissions:
   id-token: write   # needed to request the OIDC token for Azure
@@ -32,6 +36,7 @@ jobs:
     env:
       ENVIRONMENT_NAME: ${{ inputs.bicep-environment }}
       RESOURCE_GROUP: ${{ inputs.resource-group }}
+      LOCATION: ${{ inputs.location }}
       POSTGRES_ADMIN_PASSWORD: ${{ secrets.POSTGRES_ADMIN_PASSWORD }}
       SECRET_KEY: ${{ secrets.SECRET_KEY }}
       ADMIN_PASSWORD_HASH: ${{ secrets.ADMIN_PASSWORD_HASH }}
@@ -46,7 +51,7 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Create resource group
-        run: az group create --name "$RESOURCE_GROUP" --location uksouth --output none
+        run: az group create --name "$RESOURCE_GROUP" --location "$LOCATION" --output none
 
       - name: Infrastructure (registry, database, logs, app environment)
         env:
