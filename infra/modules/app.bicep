@@ -1,4 +1,4 @@
-// Container Apps environment and the quiz app itself.
+// The quiz app, running in the shared Container Apps environment.
 // - HTTPS ingress with a managed certificate, WebSockets supported.
 // - Sticky sessions so each player stays on one copy of the app.
 // - Liveness and readiness probes on /healthz.
@@ -8,7 +8,7 @@
 param environmentName string
 param location string
 param tags object
-param logAnalyticsWorkspaceName string
+param managedEnvironmentId string
 param registryName string
 param deployApp bool
 param containerImage string
@@ -22,10 +22,6 @@ param adminPasswordHash string
 
 @secure()
 param secretKey string
-
-resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = {
-  name: logAnalyticsWorkspaceName
-}
 
 resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = {
   name: registryName
@@ -50,21 +46,6 @@ resource acrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   }
 }
 
-resource managedEnvironment 'Microsoft.App/managedEnvironments@2024-03-01' = {
-  name: 'cae-quiz-${environmentName}'
-  location: location
-  tags: tags
-  properties: {
-    appLogsConfiguration: {
-      destination: 'log-analytics'
-      logAnalyticsConfiguration: {
-        customerId: workspace.properties.customerId
-        sharedKey: workspace.listKeys().primarySharedKey
-      }
-    }
-  }
-}
-
 resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
   name: 'ca-quiz-${environmentName}'
   location: location
@@ -79,7 +60,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
     acrPull
   ]
   properties: {
-    managedEnvironmentId: managedEnvironment.id
+    managedEnvironmentId: managedEnvironmentId
     configuration: {
       activeRevisionsMode: 'Single'
       ingress: {

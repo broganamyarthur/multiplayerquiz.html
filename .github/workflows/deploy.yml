@@ -89,7 +89,7 @@ jobs:
       github-environment: production
       bicep-environment: prod
       resource-group: rg-quiz-prod
-      # UK West, because new subscriptions are limited to one Container Apps
-      # environment per region and staging uses the one in UK South.
-      location: ukwest
+      # Same region as staging: both apps run in the one shared Container Apps
+      # environment this subscription allows (see infra/modules/shared.bicep).
+      location: uksouth
     secrets: inherit
