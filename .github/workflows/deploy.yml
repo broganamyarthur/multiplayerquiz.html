@@ -10,6 +10,13 @@ name: Deploy
 on:
   push:
     branches: [ main ]
+    # Changes that cannot affect the running app don't need a deployment.
+    # (CI and the security scan still run on every PR.)
+    paths-ignore:
+      - 'docs/**'
+      - 'scripts/**'
+      - '**/*.md'
+      - '.gitignore'
   workflow_dispatch:   # lets you run it by hand from the Actions tab
 
 # Only one deployment at a time; a newer one waits rather than cancelling a running one.
@@ -24,6 +31,7 @@ jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -38,6 +46,7 @@ jobs:
     name: Build and scan image
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
