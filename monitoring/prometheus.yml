@@ -17,4 +17,4 @@ scrape_configs:
       type: Bearer
       credentials: local-metrics-token
     static_configs:
-      - targets: ["app:5000"]
+      - targets: ["app:5000", "app2:5000"]   # both copies of the app

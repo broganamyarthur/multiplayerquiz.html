@@ -12,6 +12,7 @@ from werkzeug.security import check_password_hash
 import metrics
 from logging_config import configure_logging
 from game_store import create_stores
+from sqlalchemy import text
 from models import db, Question
 
 app = Flask(__name__)
@@ -55,8 +56,18 @@ socketio = SocketIO(
 )
 
 from questions_seed import questions
+SEED_LOCK_ID = 4207  # any fixed number; both copies of the app must use the same one
+
+
 def seed_database():
-    """Create the tables and add the starting questions if the table is empty."""
+    """Create the tables and add the starting questions if the table is empty.
+
+    When two copies of the app start at the same time, both could find the table empty
+    and add every question twice. On PostgreSQL, a lock makes the second copy wait
+    until the first has finished; the lock is released by the commit at the end.
+    """
+    if db.engine.dialect.name == "postgresql":
+        db.session.execute(text("SELECT pg_advisory_xact_lock(:id)"), {"id": SEED_LOCK_ID})
     db.create_all()
     if Question.query.count() == 0:
         for q in questions:
@@ -66,7 +77,7 @@ def seed_database():
                 answer=q["answer"],
                 image=q["image"],
             ))
-        db.session.commit()
+    db.session.commit()
 
 
 with app.app_context():
