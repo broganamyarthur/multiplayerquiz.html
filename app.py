@@ -358,6 +358,11 @@ def validate_question(data):
         return "Question text is required"
     if not isinstance(options, list) or len(options) < 2:
         return "At least 2 options are required"
+    if not all(isinstance(option, str) and option.strip() for option in options):
+        return "Every option must be some text"
+    # Compare ignoring capitals and spaces, so "Pig" and "pig " count as the same.
+    if len({option.strip().lower() for option in options}) < len(options):
+        return "Each option must be different"
     if answer not in options:
         return "The answer must be one of the options"
     return image_link_error(data.get("image"))
