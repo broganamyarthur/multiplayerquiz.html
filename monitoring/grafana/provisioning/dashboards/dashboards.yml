@@ -1,0 +1,9 @@
+# Loads every dashboard in /var/lib/grafana/dashboards when Grafana starts.
+apiVersion: 1
+providers:
+  - name: quiz
+    folder: Quiz
+    type: file
+    disableDeletion: true
+    options:
+      path: /var/lib/grafana/dashboards

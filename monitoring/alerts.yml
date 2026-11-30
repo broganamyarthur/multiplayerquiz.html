@@ -1,0 +1,48 @@
+# Alert rules for the quiz app. Each alert links to the section of the runbook
+# that says what to do. Tested with: promtool test rules monitoring/alerts.test.yml
+
+groups:
+  - name: quiz
+    rules:
+      - alert: QuizAppDown
+        expr: up{job="quiz"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Quiz app is down
+          description: Prometheus has not been able to reach the quiz app for over a minute.
+          runbook: docs/runbook.md#quizappdown
+
+      - alert: QuizHighErrorRate
+        expr: |
+          sum(rate(quiz_http_requests_total{status=~"5.."}[5m]))
+            / sum(rate(quiz_http_requests_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: More than 5% of requests are failing
+          description: Over 5% of HTTP requests returned a 5xx server error for 5 minutes.
+          runbook: docs/runbook.md#quizhigherrorrate
+
+      - alert: QuizSlowResponses
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(quiz_http_request_duration_seconds_bucket[5m]))) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Quiz pages are slow
+          description: The slowest 5% of requests have taken over 1 second for 5 minutes.
+          runbook: docs/runbook.md#quizslowresponses
+
+      - alert: QuizAdminLockout
+        expr: sum(increase(quiz_admin_lockouts_total[10m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: Someone was locked out of the admin page
+          description: An IP address got the admin password wrong 5 times. This could be password guessing.
+          runbook: docs/runbook.md#quizadminlockout
