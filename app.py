@@ -1,4 +1,4 @@
-from flask import Flask, render_template, request, jsonify, redirect, session
+from flask import Flask, Response, g, render_template, request, jsonify, redirect, session
 from flask_socketio import SocketIO, emit, join_room, leave_room
 import uuid
 import random
@@ -7,7 +7,9 @@ import secrets
 import time
 from datetime import timedelta
 from functools import wraps
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from werkzeug.security import check_password_hash
+import metrics
 from models import db, Question
 
 app = Flask(__name__)
@@ -23,6 +25,20 @@ db.init_app(app)
 def before_request():
     if request.headers.get('X-Forwarded-Proto') == 'https':
         request.environ['wsgi.url_scheme'] = 'https'
+    g.request_started = time.perf_counter()
+
+
+@app.after_request
+def record_request_metrics(response):
+    """Count every HTTP request and how long it took, for Prometheus."""
+    # Use the route pattern (/lobby/<game_id>), not the real path (/lobby/ab12cd34),
+    # so each game doesn't create a new set of metrics.
+    endpoint = request.url_rule.rule if request.url_rule else "unmatched"
+    metrics.HTTP_REQUESTS.labels(request.method, endpoint, str(response.status_code)).inc()
+    started = g.get("request_started")
+    if started is not None:
+        metrics.HTTP_LATENCY.labels(endpoint).observe(time.perf_counter() - started)
+    return response
 
 allowed_origins = os.environ.get('ALLOWED_ORIGINS')
 socketio = SocketIO(
@@ -87,6 +103,8 @@ def rank_players(players):
 
 games = {}
 players = {}
+# Worked out each time Prometheus asks, so it is always up to date.
+metrics.ACTIVE_GAMES.set_function(lambda: sum(1 for game in list(games.values()) if not game.finished))
 
 class Game:
     def __init__(self, game_id):
@@ -187,6 +205,17 @@ def admin_page():
 def healthz():
     return jsonify({"status": "ok"})
 
+
+@app.route("/metrics")
+def metrics_page():
+    """Metrics for Prometheus. If METRICS_TOKEN is set, Prometheus must send it as a bearer token."""
+    token = os.environ.get("METRICS_TOKEN")
+    if token:
+        sent = request.headers.get("Authorization", "")
+        if not secrets.compare_digest(sent.encode(), f"Bearer {token}".encode()):
+            return jsonify({"error": "Unauthorized"}), 401
+    return Response(generate_latest(), headers={"Content-Type": CONTENT_TYPE_LATEST})
+
 MAX_FAILED_LOGINS = 5
 LOCKOUT_SECONDS = 15 * 60
 failed_logins = {}  # IP address -> times of recent failed sign-ins
@@ -204,12 +233,14 @@ def login():
     """Sign in as admin if the password matches the stored hash."""
     ip = request.remote_addr
     if is_locked_out(ip):
+        metrics.ADMIN_LOCKOUTS.inc()
         return jsonify({"error": "Too many failed attempts. Try again later."}), 429
     data = request.get_json(silent=True) or {}
     password = str(data.get("password", ""))
     password_hash = os.environ.get("ADMIN_PASSWORD_HASH")
     if not password_hash or not check_password_hash(password_hash, password):
         failed_logins.setdefault(ip, []).append(time.time())
+        metrics.ADMIN_LOGIN_FAILURES.inc()
         return jsonify({"error": "Incorrect password"}), 401
     failed_logins.pop(ip, None)
     session.clear()
@@ -353,6 +384,7 @@ def multiplayer():
     game.add_player(player_id, player_name)
     games[game_id] = game
     players[player_id] = {"game_id": game_id, "name": player_name}
+    metrics.GAMES_CREATED.inc()
     
     return redirect(f"/lobby/{game_id}")
 
@@ -387,6 +419,7 @@ def on_create_game(data):
     game.add_player(player_id, player_name)
     games[game_id] = game
     players[player_id] = {"game_id": game_id, "name": player_name}
+    metrics.GAMES_CREATED.inc()
     
     join_room(game_id)
     emit("game_created", {"game_id": game_id, "player_id": player_id, "player_name": player_name})
@@ -408,6 +441,7 @@ def on_join_game(data):
     
     game.add_player(player_id, player_name)
     players[player_id] = {"game_id": game_id, "name": player_name}
+    metrics.PLAYERS_JOINED.inc()
     
     join_room(game_id)
     # Tell only the joining player their own ID...
@@ -463,8 +497,10 @@ def on_submit_answer(data):
     
     game = games[game_id]
     if not game.submit_answer(player_id, question_index, answer):
+        metrics.ANSWERS.labels("rejected").inc()
         emit("error", {"message": "Answer not accepted"})
         return
+    metrics.ANSWERS.labels("accepted").inc()
     
     # Broadcast updated leaderboard to all players in game
     emit("leaderboard_update", {"players": game.players}, to=game_id)
@@ -509,6 +545,8 @@ def on_finish_game(data):
     if not game.is_host(data.get("player_id")):
         emit("error", {"message": "Only the host can finish the game"})
         return
+    if not game.finished:
+        metrics.GAMES_FINISHED.inc()
     game.finished = True
 
     sorted_players = sorted(game.players.items(), key=lambda x: x[1]["score"], reverse=True)
