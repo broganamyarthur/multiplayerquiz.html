@@ -1,6 +1,7 @@
 // The quiz app, running in the shared Container Apps environment.
 // - HTTPS ingress with a managed certificate, WebSockets supported.
 // - Sticky sessions so each player stays on one copy of the app.
+// - Two or more copies share game state through Redis (US-09).
 // - Liveness and readiness probes on /healthz.
 // - Pulls images with a managed identity (no registry password).
 // - Every deployment creates a new immutable revision (K8, S5).
@@ -13,6 +14,7 @@ param registryName string
 param deployApp bool
 param containerImage string
 param minReplicas int
+param redisName string
 
 @secure()
 param databaseUrl string
@@ -26,6 +28,18 @@ param secretKey string
 resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = {
   name: registryName
 }
+
+resource redisCluster 'Microsoft.Cache/redisEnterprise@2025-07-01' existing = {
+  name: redisName
+}
+
+resource redisDatabase 'Microsoft.Cache/redisEnterprise/databases@2025-07-01' existing = {
+  parent: redisCluster
+  name: 'default'
+}
+
+// rediss:// means TLS. The key is read here, at deploy time, and only stored as an app secret.
+var redisUrl = 'rediss://:${uriComponent(redisDatabase.listKeys().primaryKey)}@${redisCluster.properties.hostName}:10000/0'
 
 resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   name: 'id-quiz-${environmentName}'
@@ -91,6 +105,10 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
           name: 'secret-key'
           value: secretKey
         }
+        {
+          name: 'redis-url'
+          value: redisUrl
+        }
       ]
     }
     template: {
@@ -118,6 +136,10 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
             {
               name: 'SESSION_COOKIE_SECURE'
               value: 'true'
+            }
+            {
+              name: 'REDIS_URL'
+              secretRef: 'redis-url'
             }
           ]
           probes: [

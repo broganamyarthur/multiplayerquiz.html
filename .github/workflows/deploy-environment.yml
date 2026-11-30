@@ -29,9 +29,9 @@ jobs:
   deploy:
     name: Deploy
     runs-on: ubuntu-latest
-    # A normal deploy takes about 11 minutes. Stop a stuck one instead of letting it
-    # run for hours. Time spent waiting for production approval doesn't count.
-    timeout-minutes: 30
+    # A normal deploy takes 10-15 minutes, longer the first time Redis is created.
+    # Stop a stuck one instead of letting it run for hours. Waiting for approval doesn't count.
+    timeout-minutes: 60
     # The environment decides which secrets are available, and production waits for approval.
     environment:
       name: ${{ inputs.github-environment }}
