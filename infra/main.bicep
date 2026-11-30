@@ -3,7 +3,7 @@
 // because the subscription allows only one Container Apps environment.
 //
 // Deploy in two passes:
-//   1. deployApp=false creates the registry, database, and shared app environment.
+//   1. deployApp=false creates the registry, database, Redis, and shared app environment.
 //   2. Push the Docker image to the registry, then deploy with deployApp=true.
 //
 // Secrets are passed in as secure parameters (from environment variables or
@@ -33,10 +33,10 @@ param deployApp bool = false
 @description('Image to run, e.g. <registry>.azurecr.io/quiz-app:1. Only used when deployApp is true.')
 param containerImage string = ''
 
-@description('How many copies of the app to run. 1 until game state moves to Redis (US-09).')
+@description('How many copies of the app to run. 2, so the quiz keeps going if one copy fails (US-09).')
 @minValue(1)
 @maxValue(3)
-param minReplicas int = 1
+param minReplicas int = 2
 
 @description('Password for the PostgreSQL admin user.')
 @secure()
@@ -88,6 +88,15 @@ module database 'modules/database.bicep' = {
   }
 }
 
+module redis 'modules/redis.bicep' = {
+  name: 'redis'
+  params: {
+    name: 'redis-quiz-${environmentName}-${suffix}'
+    location: location
+    tags: tags
+  }
+}
+
 module app 'modules/app.bicep' = {
   name: 'app'
   params: {
@@ -99,6 +108,7 @@ module app 'modules/app.bicep' = {
     deployApp: deployApp
     containerImage: containerImage
     minReplicas: minReplicas
+    redisName: redis.outputs.name
     databaseUrl: 'postgresql+psycopg://${database.outputs.adminLogin}:${uriComponent(postgresAdminPassword)}@${database.outputs.fqdn}:5432/${database.outputs.databaseName}?sslmode=require'
     adminPasswordHash: adminPasswordHash
     secretKey: secretKey
