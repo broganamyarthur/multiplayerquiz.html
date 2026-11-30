@@ -468,8 +468,11 @@
 
             if (question.image) {
                 const img = document.createElement("img");
-                img.src = question.image;
                 img.alt = "";
+                // If the picture can't be loaded (for example, it was removed from the
+                // website), hide it instead of showing a broken image icon.
+                img.addEventListener("error", () => img.remove());
+                img.src = question.image;
                 img.style.cssText = "width: 100%; max-width: 400px; height: 250px; object-fit: cover; border-radius: 8px; margin: 15px 0;";
                 optionsContainer.appendChild(img);
             }

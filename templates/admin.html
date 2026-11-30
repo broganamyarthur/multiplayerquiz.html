@@ -87,6 +87,8 @@
             <input id="question-answer" required maxlength="200">
             <label for="question-category">Category (optional)</label>
             <input id="question-category" maxlength="50">
+            <label for="question-image">Image link (optional, must start with https://)</label>
+            <input id="question-image" type="url" maxlength="500" placeholder="https://">
             <button type="submit">Save question</button>
             <button id="cancel-edit" class="secondary" type="button" hidden>Cancel edit</button>
         </form>
@@ -192,6 +194,7 @@
         document.getElementById("question-options").value = q.options.join("\n");
         document.getElementById("question-answer").value = q.answer;
         document.getElementById("question-category").value = q.category || "";
+        document.getElementById("question-image").value = q.image || "";
         document.getElementById("form-heading").textContent = "Edit question";
         cancelEdit.hidden = false;
         document.getElementById("question-text").focus();
@@ -248,6 +251,8 @@
             options: options,
             answer: document.getElementById("question-answer").value.trim(),
             category: document.getElementById("question-category").value.trim() || null,
+            // Always sent, so clearing the box removes the image.
+            image: document.getElementById("question-image").value.trim(),
         };
         const response = await fetch(id ? "/api/questions/" + id : "/api/questions", {
             method: id ? "PUT" : "POST",

@@ -7,6 +7,7 @@ import secrets
 import time
 from datetime import timedelta
 from functools import wraps
+from urllib.parse import urlparse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from werkzeug.security import check_password_hash
 import metrics
@@ -326,6 +327,26 @@ def get_question(question_id):
     question = db.get_or_404(Question, question_id)
     return jsonify(question.to_dict())
 
+MAX_IMAGE_LINK_LENGTH = 500
+
+
+def image_link_error(image):
+    """Return an error message if an image link isn't allowed, otherwise None.
+
+    The link is shown to every player, so only https:// links to a real website are
+    accepted. That rules out javascript: and data: links, and http:// links that
+    browsers would warn about on an https page.
+    """
+    if image in (None, ""):
+        return None  # no image is fine
+    if not isinstance(image, str) or len(image) > MAX_IMAGE_LINK_LENGTH:
+        return f"Image must be an https:// link of up to {MAX_IMAGE_LINK_LENGTH} characters"
+    link = urlparse(image.strip())
+    if link.scheme != "https" or not link.netloc:
+        return "Image must be an https:// link"
+    return None
+
+
 def validate_question(data):
     """Return an error message if the question data is invalid, otherwise None."""
     if not isinstance(data, dict):
@@ -339,7 +360,7 @@ def validate_question(data):
         return "At least 2 options are required"
     if answer not in options:
         return "The answer must be one of the options"
-    return None
+    return image_link_error(data.get("image"))
 
 
 @app.route("/api/questions", methods=["POST"])
@@ -354,7 +375,7 @@ def create_question():
         text=data["text"].strip(),
         options=data["options"],
         answer=data["answer"],
-        image=data.get("image"),
+        image=(data.get("image") or "").strip() or None,
         category=data.get("category"),
     )
     db.session.add(question)
@@ -373,7 +394,10 @@ def update_question(question_id):
     question.text = data["text"].strip()
     question.options = data["options"]
     question.answer = data["answer"]
-    question.image = data.get("image")
+    # Only change the image if one was sent, so editing other details can't wipe it.
+    # An empty image ("") removes it.
+    if "image" in data:
+        question.image = (data["image"] or "").strip() or None
     question.category = data.get("category")
     db.session.commit()
     return jsonify(question.to_dict())
