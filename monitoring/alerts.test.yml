@@ -1,0 +1,72 @@
+# Unit tests for the alert rules. Run with:
+#   promtool test rules monitoring/alerts.test.yml
+# Each test feeds in made-up metric values, minute by minute, and checks
+# which alerts fire.
+
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # The app stops answering at minute 2. The alert waits 1 minute to be sure,
+  # so it isn't firing at minute 2 but is by minute 4.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="quiz", instance="app:5000"}'
+        values: '1 1 0 0 0'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: QuizAppDown
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: QuizAppDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: QuizAppDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: quiz
+              instance: app:5000
+            exp_annotations:
+              summary: Quiz app is down
+              description: Prometheus has not been able to reach the quiz app for over a minute.
+              runbook: docs/runbook.md#quizappdown
+
+  # Someone is locked out at minute 3.
+  - interval: 1m
+    input_series:
+      - series: 'quiz_admin_lockouts_total{job="quiz", instance="app:5000"}'
+        values: '0 0 0 1 1'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: QuizAdminLockout
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: QuizAdminLockout
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Someone was locked out of the admin page
+              description: An IP address got the admin password wrong 5 times. This could be password guessing.
+              runbook: docs/runbook.md#quizadminlockout
+
+  # 10% of requests fail for 10 minutes, so the error rate alert fires.
+  - interval: 1m
+    input_series:
+      - series: 'quiz_http_requests_total{job="quiz", method="GET", endpoint="/", status="200"}'
+        values: '0+90x10'
+      - series: 'quiz_http_requests_total{job="quiz", method="GET", endpoint="/", status="500"}'
+        values: '0+10x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: QuizHighErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: More than 5% of requests are failing
+              description: Over 5% of HTTP requests returned a 5xx server error for 5 minutes.
+              runbook: docs/runbook.md#quizhigherrorrate

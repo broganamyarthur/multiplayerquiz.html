@@ -1,0 +1,20 @@
+# Prometheus configuration for local monitoring (docker compose).
+# Prometheus asks the app for its numbers every 15 seconds and checks the alert rules.
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - alerts.yml
+
+scrape_configs:
+  - job_name: quiz
+    metrics_path: /metrics
+    # The app only shows /metrics with this token. This value is for local use only;
+    # in Azure the token would be a secret, like the database password.
+    authorization:
+      type: Bearer
+      credentials: local-metrics-token
+    static_configs:
+      - targets: ["app:5000"]

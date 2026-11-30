@@ -26,3 +26,10 @@ jobs:
 
     - name: Run tests
       run: pytest -q
+
+    # promtool comes with Prometheus. It checks the config is valid and runs the
+    # alert rule tests in monitoring/alerts.test.yml.
+    - name: Check monitoring config and alert rules
+      run: |
+        docker run --rm -v "$PWD/monitoring:/monitoring" --entrypoint promtool prom/prometheus:v3.5.0 check config /monitoring/prometheus.yml
+        docker run --rm -v "$PWD/monitoring:/monitoring" --entrypoint promtool prom/prometheus:v3.5.0 test rules /monitoring/alerts.test.yml

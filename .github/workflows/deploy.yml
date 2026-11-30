@@ -17,6 +17,8 @@ on:
       - 'scripts/**'
       - '**/*.md'
       - '.gitignore'
+      - 'monitoring/**'        # local Prometheus and Grafana, not part of the Azure app
+      - 'docker-compose.yml'
   workflow_dispatch:   # lets you run it by hand from the Actions tab
 
 # Only one deployment at a time; a newer one waits rather than cancelling a running one.
