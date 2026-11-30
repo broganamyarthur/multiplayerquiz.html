@@ -1,16 +1,39 @@
+# Local setup: two copies of the app sharing one Redis and one database,
+# plus Prometheus and Grafana for monitoring.
+#   Copy 1: http://localhost:5000      Copy 2: http://localhost:5001
+# A player on one copy can join a game made on the other (US-09).
+
+x-app: &app
+  build: .
+  environment:
+    DATABASE_URL: postgresql+psycopg://quiz:quiz_local_only@db:5432/quiz
+    REDIS_URL: redis://redis:6379/0
+    ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH}
+    # Prometheus sends this to read /metrics. Local use only.
+    METRICS_TOKEN: local-metrics-token
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/healthz')"]
+    interval: 5s
+    timeout: 3s
+    retries: 10
+
 services:
   app:
-    build: .
+    <<: *app
     ports:
       - "5000:5000"
-    environment:
-      DATABASE_URL: postgresql+psycopg://quiz:quiz_local_only@db:5432/quiz
-
-      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH}
-      # Prometheus sends this to read /metrics. Local use only.
-      METRICS_TOKEN: local-metrics-token
     depends_on:
       db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  app2:
+    <<: *app
+    ports:
+      - "5001:5000"
+    depends_on:
+      app:
         condition: service_healthy
 
   db:
@@ -23,6 +46,16 @@ services:
       - quiz-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U quiz -d quiz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Shared game state and Socket.IO messages between the two copies.
+  # No port on the laptop: only the app containers can reach it.
+  redis:
+    image: redis:8
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 10

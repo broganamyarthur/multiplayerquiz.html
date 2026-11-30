@@ -11,6 +11,8 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from werkzeug.security import check_password_hash
 import metrics
 from logging_config import configure_logging
+from game_store import create_stores
+from sqlalchemy import text
 from models import db, Question
 
 app = Flask(__name__)
@@ -43,15 +45,29 @@ def record_request_metrics(response):
     return response
 
 allowed_origins = os.environ.get('ALLOWED_ORIGINS')
+# With more than one copy of the app, Socket.IO passes messages between copies through
+# Redis, so a message sent on one copy reaches players connected to the other.
+REDIS_URL = os.environ.get('REDIS_URL')
 socketio = SocketIO(
     app,
     cors_allowed_origins=allowed_origins.split(',') if allowed_origins else None,
     async_mode='threading',
+    message_queue=REDIS_URL,
 )
 
 from questions_seed import questions
+SEED_LOCK_ID = 4207  # any fixed number; both copies of the app must use the same one
+
+
 def seed_database():
-    """Create the tables and add the starting questions if the table is empty."""
+    """Create the tables and add the starting questions if the table is empty.
+
+    When two copies of the app start at the same time, both could find the table empty
+    and add every question twice. On PostgreSQL, a lock makes the second copy wait
+    until the first has finished; the lock is released by the commit at the end.
+    """
+    if db.engine.dialect.name == "postgresql":
+        db.session.execute(text("SELECT pg_advisory_xact_lock(:id)"), {"id": SEED_LOCK_ID})
     db.create_all()
     if Question.query.count() == 0:
         for q in questions:
@@ -61,7 +77,7 @@ def seed_database():
                 answer=q["answer"],
                 image=q["image"],
             ))
-        db.session.commit()
+    db.session.commit()
 
 
 with app.app_context():
@@ -103,11 +119,6 @@ def rank_players(players):
     return ranked
 
 
-games = {}
-players = {}
-# Worked out each time Prometheus asks, so it is always up to date.
-metrics.ACTIVE_GAMES.set_function(lambda: sum(1 for game in list(games.values()) if not game.finished))
-
 class Game:
     def __init__(self, game_id):
         self.game_id = game_id
@@ -115,11 +126,40 @@ class Game:
         self.current_question = 0
         self.started = False
         self.finished = False
-        self.answers = {}
         self.questions = load_questions()
         self.colouring_bonuses = {}  # player ID -> question numbers already given a bonus
         self.host_id = None  # the first player to join; only they can control the game
     
+    def to_dict(self):
+        """Everything needed to save the game (in Redis) and rebuild it later."""
+        return {
+            "game_id": self.game_id,
+            "players": self.players,
+            "current_question": self.current_question,
+            "started": self.started,
+            "finished": self.finished,
+            "questions": self.questions,
+            "colouring_bonuses": {pid: sorted(done) for pid, done in self.colouring_bonuses.items()},
+            "host_id": self.host_id,
+        }
+
+    @classmethod
+    def from_dict(cls, data):
+        """Rebuild a game saved with to_dict, without reloading questions from the database."""
+        game = cls.__new__(cls)
+        game.game_id = data["game_id"]
+        game.players = data["players"]
+        # JSON stores dictionary keys as text, so turn question numbers back into numbers.
+        for player in game.players.values():
+            player["answers"] = {int(q): a for q, a in player["answers"].items()}
+        game.current_question = data["current_question"]
+        game.started = data["started"]
+        game.finished = data["finished"]
+        game.questions = data["questions"]
+        game.colouring_bonuses = {pid: set(done) for pid, done in data["colouring_bonuses"].items()}
+        game.host_id = data["host_id"]
+        return game
+
     def add_player(self, player_id, player_name):
         if self.host_id is None:
             self.host_id = player_id
@@ -195,6 +235,14 @@ class Game:
         player["score"] += 1
         return True
 
+MAX_FAILED_LOGINS = 5
+LOCKOUT_SECONDS = 15 * 60
+# In memory for one copy of the app, or in Redis when REDIS_URL is set (US-09).
+games, login_attempts = create_stores(REDIS_URL, Game.from_dict, MAX_FAILED_LOGINS, LOCKOUT_SECONDS)
+# Worked out each time Prometheus asks, so it is always up to date.
+metrics.ACTIVE_GAMES.set_function(games.active_count)
+
+
 @app.route("/")
 def home():
     return render_template("index.html")
@@ -219,23 +267,11 @@ def metrics_page():
             return jsonify({"error": "Unauthorized"}), 401
     return Response(generate_latest(), headers={"Content-Type": CONTENT_TYPE_LATEST})
 
-MAX_FAILED_LOGINS = 5
-LOCKOUT_SECONDS = 15 * 60
-failed_logins = {}  # IP address -> times of recent failed sign-ins
-
-
-def is_locked_out(ip):
-    """True if this IP has 5 or more failed sign-ins in the last 15 minutes."""
-    recent = [t for t in failed_logins.get(ip, []) if time.time() - t < LOCKOUT_SECONDS]
-    failed_logins[ip] = recent
-    return len(recent) >= MAX_FAILED_LOGINS
-
-
 @app.route("/api/login", methods=["POST"])
 def login():
     """Sign in as admin if the password matches the stored hash."""
     ip = request.remote_addr
-    if is_locked_out(ip):
+    if login_attempts.is_locked_out(ip):
         metrics.ADMIN_LOCKOUTS.inc()
         # The IP is kept so a security investigation can see where guessing came from.
         app.logger.warning("Admin sign-in locked out", extra={"ip": ip})
@@ -244,11 +280,11 @@ def login():
     password = str(data.get("password", ""))
     password_hash = os.environ.get("ADMIN_PASSWORD_HASH")
     if not password_hash or not check_password_hash(password_hash, password):
-        failed_logins.setdefault(ip, []).append(time.time())
+        login_attempts.record_failure(ip)
         metrics.ADMIN_LOGIN_FAILURES.inc()
         app.logger.info("Admin sign-in failed")
         return jsonify({"error": "Incorrect password"}), 401
-    failed_logins.pop(ip, None)
+    login_attempts.clear(ip)
     session.clear()
     session["is_admin"] = True
     session.permanent = True
@@ -388,8 +424,7 @@ def multiplayer():
     
     game = Game(game_id)
     game.add_player(player_id, player_name)
-    games[game_id] = game
-    players[player_id] = {"game_id": game_id, "name": player_name}
+    games.save(game)
     metrics.GAMES_CREATED.inc()
     
     return redirect(f"/lobby/{game_id}")
@@ -423,8 +458,7 @@ def on_create_game(data):
     
     game = Game(game_id)
     game.add_player(player_id, player_name)
-    games[game_id] = game
-    players[player_id] = {"game_id": game_id, "name": player_name}
+    games.save(game)
     metrics.GAMES_CREATED.inc()
     
     app.logger.info("Game created", extra={"game_id": game_id})
@@ -437,17 +471,19 @@ def on_join_game(data):
     player_name = data.get("player_name", "Player")
     player_id = str(uuid.uuid4())
     
-    if game_id not in games:
+    def join(game):
+        if game.started:
+            return False
+        game.add_player(player_id, player_name)
+        return True
+
+    game, joined = games.update(game_id, join)
+    if game is None:
         emit("error", {"message": "Game not found"})
         return
-    
-    game = games[game_id]
-    if game.started:
+    if not joined:
         emit("error", {"message": "Game already started"})
         return
-    
-    game.add_player(player_id, player_name)
-    players[player_id] = {"game_id": game_id, "name": player_name}
     metrics.PLAYERS_JOINED.inc()
     
     join_room(game_id)
@@ -463,11 +499,10 @@ def on_join_game(data):
 def on_get_game_state(data):
     game_id = data.get("game_id")
     
-    if game_id not in games:
+    game = games.get(game_id)
+    if game is None:
         emit("error", {"message": "Game not found"})
         return
-    
-    game = games[game_id]
     emit("game_state", {"players": game.players})
 
 @socketio.on("join_room")
@@ -479,15 +514,19 @@ def on_join_room(data):
 def on_start_game(data):
     game_id = data.get("game_id")
     
-    if game_id not in games:
+    def start(game):
+        if not game.is_host(data.get("player_id")):
+            return False
+        game.started = True
+        return True
+
+    game, started = games.update(game_id, start)
+    if game is None:
         emit("error", {"message": "Game not found"})
         return
-    
-    game = games[game_id]
-    if not game.is_host(data.get("player_id")):
+    if not started:
         emit("error", {"message": "Only the host can start the game"})
         return
-    game.started = True
     
     emit("game_started", {"total_questions": len(game.questions)}, to=game_id)
 
@@ -498,12 +537,12 @@ def on_submit_answer(data):
     question_index = data.get("question_index")
     answer = data.get("answer")
     
-    if game_id not in games:
+    game, accepted = games.update(
+        game_id, lambda g: g.submit_answer(player_id, question_index, answer))
+    if game is None:
         emit("error", {"message": "Game not found"})
         return
-    
-    game = games[game_id]
-    if not game.submit_answer(player_id, question_index, answer):
+    if not accepted:
         metrics.ANSWERS.labels("rejected").inc()
         emit("error", {"message": "Answer not accepted"})
         return
@@ -520,11 +559,11 @@ def on_submit_answer(data):
 @socketio.on("next_question")
 def on_next_question(data):
     """The host moves everyone on to the next question at the same time."""
-    game = games.get(data.get("game_id"))
+    game, moved_on = games.update(data.get("game_id"), lambda g: g.next_question(data.get("player_id")))
     if game is None:
         emit("error", {"message": "Game not found"})
         return
-    if not game.next_question(data.get("player_id")):
+    if not moved_on:
         emit("error", {"message": "Only the host can move to the next question"})
         return
     emit("show_question", {"question_index": game.current_question}, to=game.game_id)
@@ -533,28 +572,36 @@ def on_next_question(data):
 @socketio.on("colouring_complete")
 def on_colouring_complete(data):
     """A player finished colouring in the square: give a bonus point once per question."""
-    game = games.get(data.get("game_id"))
+    game, awarded = games.update(
+        data.get("game_id"),
+        lambda g: g.award_colouring_bonus(data.get("player_id"), data.get("question_index")))
     if game is None:
         emit("error", {"message": "Game not found"})
         return
-    if game.award_colouring_bonus(data.get("player_id"), data.get("question_index")):
+    if awarded:
         emit("leaderboard_update", {"players": game.players}, to=game.game_id)
 
 @socketio.on("finish_game")
 def on_finish_game(data):
     """The host ends the game and everyone goes to the results page."""
     game_id = data.get("game_id")
-    if game_id not in games:
+    def finish(game):
+        """Returns None if not the host, otherwise whether this call finished the game."""
+        if not game.is_host(data.get("player_id")):
+            return None
+        newly_finished = not game.finished
+        game.finished = True
+        return newly_finished
+
+    game, newly_finished = games.update(game_id, finish)
+    if game is None:
         emit("error", {"message": "Game not found"})
         return
-
-    game = games[game_id]
-    if not game.is_host(data.get("player_id")):
+    if newly_finished is None:
         emit("error", {"message": "Only the host can finish the game"})
         return
-    if not game.finished:
+    if newly_finished:
         metrics.GAMES_FINISHED.inc()
-    game.finished = True
 
     sorted_players = sorted(game.players.items(), key=lambda x: x[1]["score"], reverse=True)
     app.logger.info("Game finished", extra={"game_id": game_id, "players": len(game.players)})
