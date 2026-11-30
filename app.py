@@ -10,9 +10,11 @@ from functools import wraps
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from werkzeug.security import check_password_hash
 import metrics
+from logging_config import configure_logging
 from models import db, Question
 
 app = Flask(__name__)
+configure_logging(app)
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY') or secrets.token_hex(32)
 app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get('DATABASE_URL', 'sqlite:///quiz.db')
 app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=2)
@@ -139,15 +141,16 @@ class Game:
         """Return the player if the player and question number are valid, otherwise log and return None."""
         player = self.players.get(player_id)
         if player is None:
-            app.logger.warning("Rejected %s from unknown player in game %s", action, self.game_id)
+            app.logger.warning("Rejected %s from unknown player", action,
+                               extra={"game_id": self.game_id, "action": action})
             return None
         if not self.is_valid_question_index(question_index):
-            app.logger.warning("Rejected %s with invalid question index %r in game %s",
-                               action, question_index, self.game_id)
+            app.logger.warning("Rejected %s with invalid question index %r", action, question_index,
+                               extra={"game_id": self.game_id, "action": action})
             return None
         if question_index != self.current_question:
-            app.logger.info("Rejected %s for closed question %s in game %s",
-                            action, question_index, self.game_id)
+            app.logger.info("Rejected %s for closed question %s", action, question_index,
+                            extra={"game_id": self.game_id, "action": action})
             return None
         return player
 
@@ -234,6 +237,8 @@ def login():
     ip = request.remote_addr
     if is_locked_out(ip):
         metrics.ADMIN_LOCKOUTS.inc()
+        # The IP is kept so a security investigation can see where guessing came from.
+        app.logger.warning("Admin sign-in locked out", extra={"ip": ip})
         return jsonify({"error": "Too many failed attempts. Try again later."}), 429
     data = request.get_json(silent=True) or {}
     password = str(data.get("password", ""))
@@ -241,6 +246,7 @@ def login():
     if not password_hash or not check_password_hash(password_hash, password):
         failed_logins.setdefault(ip, []).append(time.time())
         metrics.ADMIN_LOGIN_FAILURES.inc()
+        app.logger.info("Admin sign-in failed")
         return jsonify({"error": "Incorrect password"}), 401
     failed_logins.pop(ip, None)
     session.clear()
@@ -421,6 +427,7 @@ def on_create_game(data):
     players[player_id] = {"game_id": game_id, "name": player_name}
     metrics.GAMES_CREATED.inc()
     
+    app.logger.info("Game created", extra={"game_id": game_id})
     join_room(game_id)
     emit("game_created", {"game_id": game_id, "player_id": player_id, "player_name": player_name})
 
@@ -550,7 +557,7 @@ def on_finish_game(data):
     game.finished = True
 
     sorted_players = sorted(game.players.items(), key=lambda x: x[1]["score"], reverse=True)
-    app.logger.info("Game %s finished", game_id)
+    app.logger.info("Game finished", extra={"game_id": game_id, "players": len(game.players)})
     emit("game_finished", {"results": sorted_players}, to=game_id)
 
 if __name__ == "__main__":
