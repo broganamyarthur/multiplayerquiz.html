@@ -46,3 +46,5 @@ Record every test here. A backup is only proven once it has been restored.
 | Date | Where | What was tested | Result |
 |---|---|---|---|
 | 29/11/2026 | Local | Backed up 35 questions, deleted 5 (30 left), restored | Pass: back to 35 |
+
+| 01/12/2026 | Azure (staging) | Deleted 5 of 35 questions on the admin page, then point-in-time restored to a new server from just before | Pass: restored copy had 35; restore took 6 min 5 s |
