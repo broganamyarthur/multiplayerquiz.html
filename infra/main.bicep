@@ -38,6 +38,9 @@ param containerImage string = ''
 @maxValue(3)
 param minReplicas int = 2
 
+@description('Email address for Azure Monitor alerts. Empty = alerts show in the portal only.')
+param alertEmail string = ''
+
 @description('Password for the PostgreSQL admin user.')
 @secure()
 param postgresAdminPassword string
@@ -112,6 +115,17 @@ module app 'modules/app.bicep' = {
     databaseUrl: 'postgresql+psycopg://${database.outputs.adminLogin}:${uriComponent(postgresAdminPassword)}@${database.outputs.fqdn}:5432/${database.outputs.databaseName}?sslmode=require'
     adminPasswordHash: adminPasswordHash
     secretKey: secretKey
+  }
+}
+
+// Alerts need the app to exist, so they are only added in the second pass.
+module alerts 'modules/alerts.bicep' = if (deployApp) {
+  name: 'alerts'
+  params: {
+    environmentName: environmentName
+    tags: tags
+    appId: app.outputs.id
+    alertEmail: alertEmail
   }
 }
 

@@ -70,3 +70,24 @@ tests:
               summary: More than 5% of requests are failing
               description: Over 5% of HTTP requests returned a 5xx server error for 5 minutes.
               runbook: docs/runbook.md#quizhigherrorrate
+
+  # Memory climbs to 450 MiB at minute 2 and stays there, so the alert fires 5 minutes later.
+  - interval: 1m
+    input_series:
+      - series: 'process_resident_memory_bytes{job="quiz", instance="app:5000"}'
+        values: '100000000 100000000 471859200x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: QuizHighMemory
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: QuizHighMemory
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: quiz
+              instance: app:5000
+            exp_annotations:
+              summary: Quiz app is using a lot of memory
+              description: A copy of the app has used over 400 MiB (about 80% of its 0.5 GiB limit) for 5 minutes.
+              runbook: docs/runbook.md#quizslowresponses
