@@ -171,3 +171,4 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
 }
 
 output url string = deployApp ? 'https://${app!.properties.configuration.ingress.fqdn}' : 'not deployed yet'
+output id string = deployApp ? app!.id : ''

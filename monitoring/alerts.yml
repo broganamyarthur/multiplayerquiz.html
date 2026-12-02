@@ -46,3 +46,23 @@ groups:
           summary: Someone was locked out of the admin page
           description: An IP address got the admin password wrong 5 times. This could be password guessing.
           runbook: docs/runbook.md#quizadminlockout
+
+      - alert: QuizHighMemory
+        expr: process_resident_memory_bytes{job="quiz"} > 400 * 1024 * 1024
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Quiz app is using a lot of memory
+          description: A copy of the app has used over 400 MiB (about 80% of its 0.5 GiB limit) for 5 minutes.
+          runbook: docs/runbook.md#quizslowresponses
+
+      - alert: QuizHighCpu
+        expr: rate(process_cpu_seconds_total{job="quiz"}[2m]) > 0.2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Quiz app is using a lot of CPU
+          description: A copy of the app has used over 0.2 CPU cores (80% of its 0.25 limit) for 5 minutes.
+          runbook: docs/runbook.md#quizslowresponses

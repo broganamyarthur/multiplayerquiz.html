@@ -43,6 +43,8 @@ jobs:
       POSTGRES_ADMIN_PASSWORD: ${{ secrets.POSTGRES_ADMIN_PASSWORD }}
       SECRET_KEY: ${{ secrets.SECRET_KEY }}
       ADMIN_PASSWORD_HASH: ${{ secrets.ADMIN_PASSWORD_HASH }}
+      # Where Azure Monitor alerts are emailed. Kept as a secret so the address isn't in the repo.
+      ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
     steps:
       - uses: actions/checkout@v4
 
