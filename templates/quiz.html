@@ -309,6 +309,15 @@
             }
         }
 
+        // Answers are disabled once picked, so they can't be changed. Browsers don't send
+        // disabled inputs with a form, so unlock them just before sending, or every
+        // answer is lost and the score is always 0 (bug found in the UAT walkthrough).
+        document.querySelector('form[action="/submit"]').addEventListener("submit", (event) => {
+            event.target.querySelectorAll('input[type="radio"]').forEach((radio) => {
+                radio.disabled = false;
+            });
+        });
+
         // Show first question on load
         showQuestion(0);
     </script>
