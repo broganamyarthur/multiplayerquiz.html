@@ -1,0 +1,32 @@
+# Dependabot opens a pull request when a newer version of something we depend on is
+# released (US-16). Each pull request goes through the normal pipeline: tests,
+# security scans, review, merge, then a deploy like any other change.
+version: 2
+updates:
+  # Python packages in requirements.txt and requirements-dev.txt
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      python-packages:
+        patterns: ["*"]   # one pull request for all package updates, not one each
+
+  # The python:3.13-slim base image in the Dockerfile
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+
+  # Actions used in the workflows (also clears the Node.js 20 deprecation warnings)
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      github-actions:
+        patterns: ["*"]

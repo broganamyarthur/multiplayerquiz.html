@@ -1,5 +1,11 @@
-# Deployment pipeline: every merge to main is tested, built once, scanned,
-# deployed to staging automatically, then to production after manual approval.
+# Deployment pipeline: every merge to main is tested, built once, scanned, then
+# deployed to staging and production, each after a person approves it.
+# (Staging needs approval only to control cloud costs on a personal subscription;
+# in a funded team it would deploy automatically.)
+#
+# It also runs every Monday morning (US-16): the image is rebuilt from the latest
+# Python base image and package updates, scanned, and released the same way. If the
+# rebuild or scan fails, an issue is opened so the problem isn't missed.
 #
 #   Continuous Integration: tests and scans on every change (ci.yml, security.yml, and here)
 #   Continuous Delivery:    every change is ready to release; a person approves production
@@ -20,6 +26,8 @@ on:
       - 'monitoring/**'        # local Prometheus and Grafana, not part of the Azure app
       - 'docker-compose.yml'
   workflow_dispatch:   # lets you run it by hand from the Actions tab
+  schedule:
+    - cron: '23 5 * * 1'   # every Monday at 05:23 UTC: weekly refresh and patching
 
 # Only one deployment at a time; a newer one waits rather than cancelling a running one.
 concurrency:
@@ -52,8 +60,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # --pull fetches the newest python:3.13-slim base image and --no-cache reruns
+      # every step (including apt-get upgrade), so each build picks up the latest patches.
       - name: Build image
-        run: docker build -t quiz-app:${{ github.sha }} .
+        run: docker build --pull --no-cache -t quiz-app:${{ github.sha }} .
 
       # Fail the pipeline on fixable HIGH or CRITICAL vulnerabilities in the image
       # (operating system packages as well as Python packages).
@@ -104,3 +114,22 @@ jobs:
       # environment this subscription allows (see infra/modules/shared.bicep).
       location: uksouth
     secrets: inherit
+
+  # Alerting for the weekly patch run: a failed build or a failed vulnerability scan
+  # opens an issue, which shows on the board and emails the repository owner.
+  report-failure:
+    name: Open an issue if the weekly rebuild fails
+    needs: [test, build]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title "Weekly patch rebuild failed ($(date -u +%Y-%m-%d))" \
+            --body "The scheduled rebuild on the latest base image failed, so nothing was released. If the Trivy scan failed, a HIGH or CRITICAL vulnerability has a fix available: update the base image or package, then run Deploy again. Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
