@@ -46,10 +46,10 @@ jobs:
       # Where Azure Monitor alerts are emailed. Kept as a secret so the address isn't in the repo.
       ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Sign in to Azure (OIDC)
-        uses: azure/login@v2
+        uses: azure/login@v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -67,7 +67,7 @@ jobs:
           az deployment group create --resource-group "$RESOURCE_GROUP" \
             --name "infrastructure-${{ github.run_id }}" --parameters infra/main.bicepparam --output none
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: image
 
