@@ -52,6 +52,23 @@ What to do when something goes wrong with the quiz app. Each alert in
 
 ---
 
+## Turning the question timer off or on
+
+The 15-second question timer (US-13) is behind the `FEATURE_QUESTION_TIMER` feature flag.
+Each game reads it when it is created, so a change applies from the next game; games
+already running keep their timer.
+
+- **Azure**, with no code redeploy. This makes a new revision using the same image:
+  ```powershell
+  az containerapp update --name ca-quiz-<env> --resource-group rg-quiz-<env> --set-env-vars FEATURE_QUESTION_TIMER=false
+  ```
+  Use `true` to turn it back on, or `QUESTION_TIMER_SECONDS=20` to change the length.
+  The next pipeline deploy resets it to the value in `infra/modules/app.bicep`, so change
+  it there too if the change should stay.
+- **Locally:** change `FEATURE_QUESTION_TIMER` in `docker-compose.yml`, then `docker compose up -d`.
+
+---
+
 ## Rolling back
 
 Every deploy builds a new image tagged with the commit, so an older version can be put back.

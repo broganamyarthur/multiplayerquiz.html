@@ -41,7 +41,7 @@ def test_host_moving_on_shows_the_next_question_to_everyone():
     host, guest, created = host_and_guest()
     guest.get_received()  # ignore earlier messages
     host.emit("next_question", {"game_id": created["game_id"], "player_id": created["player_id"]})
-    assert last_event(guest, "show_question") == {"question_index": 1}
+    assert last_event(guest, "show_question")["question_index"] == 1
 
 
 def test_guest_cannot_move_everyone_on():

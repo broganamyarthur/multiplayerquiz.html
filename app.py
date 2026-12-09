@@ -4,6 +4,7 @@ import uuid
 import random
 import os
 import secrets
+import math
 import time
 from datetime import timedelta
 from functools import wraps
@@ -120,6 +121,30 @@ def rank_players(players):
     return ranked
 
 
+def now():
+    """The current time in seconds. A function, so tests can control the clock."""
+    return time.time()
+
+
+DEFAULT_TIMER_SECONDS = 15   # the length UAT players asked for
+TIMER_GRACE_SECONDS = 1      # allows for an answer still travelling over the network at zero
+
+
+def question_timer_seconds():
+    """The question timer length if FEATURE_QUESTION_TIMER is on, otherwise None (US-13).
+
+    Read each time a game is created, so changing the setting in Azure affects the next
+    game without redeploying any code. A missing or silly length falls back to 15.
+    """
+    if os.environ.get("FEATURE_QUESTION_TIMER", "false").lower() != "true":
+        return None
+    try:
+        seconds = int(os.environ.get("QUESTION_TIMER_SECONDS", DEFAULT_TIMER_SECONDS))
+    except ValueError:
+        return DEFAULT_TIMER_SECONDS
+    return seconds if 5 <= seconds <= 300 else DEFAULT_TIMER_SECONDS
+
+
 class Game:
     def __init__(self, game_id):
         self.game_id = game_id
@@ -130,6 +155,8 @@ class Game:
         self.questions = load_questions()
         self.colouring_bonuses = {}  # player ID -> question numbers already given a bonus
         self.host_id = None  # the first player to join; only they can control the game
+        self.timer_seconds = question_timer_seconds()  # None = no timer (feature flag off)
+        self.question_started_at = None  # when the current question was shown
     
     def to_dict(self):
         """Everything needed to save the game (in Redis) and rebuild it later."""
@@ -142,6 +169,8 @@ class Game:
             "questions": self.questions,
             "colouring_bonuses": {pid: sorted(done) for pid, done in self.colouring_bonuses.items()},
             "host_id": self.host_id,
+            "timer_seconds": self.timer_seconds,
+            "question_started_at": self.question_started_at,
         }
 
     @classmethod
@@ -159,6 +188,9 @@ class Game:
         game.questions = data["questions"]
         game.colouring_bonuses = {pid: set(done) for pid, done in data["colouring_bonuses"].items()}
         game.host_id = data["host_id"]
+        # .get(), so games saved before the timer existed still load.
+        game.timer_seconds = data.get("timer_seconds")
+        game.question_started_at = data.get("question_started_at")
         return game
 
     def add_player(self, player_id, player_name):
@@ -193,7 +225,28 @@ class Game:
             app.logger.info("Rejected %s for closed question %s", action, question_index,
                             extra={"game_id": self.game_id, "action": action})
             return None
+        if self.is_time_up():
+            app.logger.info("Rejected %s after time ran out", action,
+                            extra={"game_id": self.game_id, "action": action})
+            return None
         return player
+
+    def start_question_clock(self):
+        """Start the countdown for the current question."""
+        self.question_started_at = now()
+
+    def time_left(self):
+        """Whole seconds left on the current question, or None if there's no timer."""
+        if self.timer_seconds is None or self.question_started_at is None:
+            return None
+        remaining = self.question_started_at + self.timer_seconds - now()
+        return max(0, math.ceil(remaining))
+
+    def is_time_up(self):
+        """True once the timer, plus a moment's grace, has run out. Always False with no timer."""
+        if self.timer_seconds is None or self.question_started_at is None:
+            return False
+        return now() > self.question_started_at + self.timer_seconds + TIMER_GRACE_SECONDS
 
     def is_host(self, player_id):
         """True if this player created the game and so controls it."""
@@ -206,6 +259,7 @@ class Game:
         if self.current_question + 1 >= len(self.questions):
             return False
         self.current_question += 1
+        self.start_question_clock()
         return True
 
     def answer_count(self):
@@ -468,7 +522,8 @@ def multiplayer_quiz(game_id):
     if not game:
         return redirect("/")
     return render_template("multiplayer_quiz.html", game_id=game_id, questions=game.questions,
-                           host_id=game.host_id, current_question=game.current_question)
+                           host_id=game.host_id, current_question=game.current_question,
+                           timer_seconds=game.timer_seconds, time_left=game.time_left())
 
 @app.route("/multiplayer_result/<game_id>")
 def multiplayer_result(game_id):
@@ -547,6 +602,7 @@ def on_start_game(data):
         if not game.is_host(data.get("player_id")):
             return False
         game.started = True
+        game.start_question_clock()
         return True
 
     game, started = games.update(game_id, start)
@@ -557,7 +613,8 @@ def on_start_game(data):
         emit("error", {"message": "Only the host can start the game"})
         return
     
-    emit("game_started", {"total_questions": len(game.questions)}, to=game_id)
+    emit("game_started", {"total_questions": len(game.questions),
+                          "timer_seconds": game.timer_seconds}, to=game_id)
 
 @socketio.on("submit_answer")
 def on_submit_answer(data):
@@ -595,7 +652,9 @@ def on_next_question(data):
     if not moved_on:
         emit("error", {"message": "Only the host can move to the next question"})
         return
-    emit("show_question", {"question_index": game.current_question}, to=game.game_id)
+    # time_left rather than an end time, so players' own clocks being wrong doesn't matter.
+    emit("show_question", {"question_index": game.current_question,
+                           "time_left": game.time_left()}, to=game.game_id)
 
 
 @socketio.on("colouring_complete")
