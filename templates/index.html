@@ -33,10 +33,18 @@
             margin-bottom: 12px;
             border: 4px solid #4c51bf;
         }
+        /* The host moves over the purple page, so it uses colours that stand out
+           from it: a white label with dark text, a white outline, and a yellow body
+           (UAT finding: it was purple on purple and hard to see). */
         .host-label {
-            color: #4c51bf;
+            color: #1a202c;
+            background: #ffffff;
             font-weight: bold;
             margin-bottom: 10px;
+            margin-top: 6px;
+            padding: 3px 10px;
+            border-radius: 999px;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
         }
         .cartoon-host {
             display: flex;
@@ -54,7 +62,8 @@
             width: 110px;
             height: 110px;
             border-radius: 50%;
-            border: 4px solid #4c51bf;
+            border: 4px solid #ffffff;
+            box-shadow: 0 0 0 2px #1a202c;
             overflow: hidden;
             background: #fff;
             z-index: 2;
@@ -68,7 +77,8 @@
         .cartoon-body {
             width: 85px;
             height: 95px;
-            background: linear-gradient(135deg, #4c51bf 0%, #764ba2 100%);
+            background: #ffd166;
+            border: 3px solid #1a202c;
             border-radius: 24px 24px 16px 16px;
             margin-top: -8px;
             position: relative;
@@ -81,7 +91,8 @@
             top: 16px;
             width: 18px;
             height: 58px;
-            background: #434190;
+            background: #ffd166;
+            border: 3px solid #1a202c;
             border-radius: 12px;
         }
         .cartoon-body::before {
@@ -104,7 +115,8 @@
         .cartoon-leg {
             width: 16px;
             height: 42px;
-            background: #333;
+            background: #1a202c;
+            border: 2px solid #ffffff;
             border-radius: 10px;
             animation: leg-step 0.5s ease-in-out infinite alternate;
         }
