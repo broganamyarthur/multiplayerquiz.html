@@ -11,6 +11,9 @@ x-app: &app
     ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH}
     # Prometheus sends this to read /metrics. Local use only.
     METRICS_TOKEN: local-metrics-token
+    # Question timer feature flag (US-13): set to "false" and restart to turn it off.
+    FEATURE_QUESTION_TIMER: "true"
+    QUESTION_TIMER_SECONDS: "15"
   healthcheck:
     test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/healthz')"]
     interval: 5s

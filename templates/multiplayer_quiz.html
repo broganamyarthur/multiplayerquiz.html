@@ -198,9 +198,9 @@
                 <div class="progress-bar" id="progressBar"></div>
             </div>
             
-            <div class="timer-bar">
+            <div class="timer-bar" id="timerBar">
                 <div class="timer-fill" id="timerFill" style="width: 100%;">
-                    <span id="timerText">30</span>s
+                    <span id="timerText"></span>s
                 </div>
             </div>
 
@@ -240,13 +240,16 @@
         const questions = {{ questions | tojson }};
         const hostId = {{ host_id | tojson }};
         const startQuestion = {{ current_question | tojson }};
+        // Question timer (US-13). null = the feature flag is off: no countdown.
+        // The server sets the length and the time left, so everyone sees the same countdown.
+        const timerSeconds = {{ timer_seconds | tojson }};
+        const startTimeLeft = {{ time_left | tojson }};
         let isHost = false;
         let currentQuestion = 0;
         let playerId = null;
         let answers = {};
-        let timeLeft = 30;
+        let timeLeft = null;
         let timerInterval = null;
-        const timePerQuestion = 30;
         let speedChallengeStart = 0;
         let speedChallengeActive = false;
         let isDrawing = false;
@@ -296,7 +299,7 @@
 
         // The host moved everyone on: show the same question on every screen.
         socket.on("show_question", function(data) {
-            loadQuestion(data.question_index);
+            loadQuestion(data.question_index, data.time_left);
         });
 
         socket.on("answer_count", function(data) {
@@ -314,8 +317,10 @@
         function init() {
             console.log("Loading questions...", questions.length);
             initSpeedChallenge();
-            loadQuestion(startQuestion);
-            startTimer();
+            if (timerSeconds === null) {
+                document.getElementById("timerBar").style.display = "none";
+            }
+            loadQuestion(startQuestion, startTimeLeft);
         }
 
         function initSpeedChallenge() {
@@ -448,7 +453,7 @@
             }
         }
 
-        function loadQuestion(index) {
+        function loadQuestion(index, secondsLeft) {
             console.log("Loading question", index);
             currentQuestion = index;
             const question = questions[index];
@@ -495,7 +500,7 @@
             if (isHost) {
                 document.getElementById("answerCount").textContent = "0 players have answered";
             }
-            resetTimer();
+            resetTimer(secondsLeft);
         }
 
         function getRandomReaction(isCorrect) {
@@ -561,20 +566,24 @@
             });
         }
 
-        function startTimer() {
-            resetTimer();
+        function showTimeLeft() {
+            const percentage = (timeLeft / timerSeconds) * 100;
+            document.getElementById("timerFill").style.width = percentage + "%";
+            document.getElementById("timerText").textContent = timeLeft;
         }
 
-        function resetTimer() {
-            timeLeft = timePerQuestion;
+        // Count down from the time the server says is left. The server also refuses
+        // late answers, so the page can't be used to get extra time.
+        function resetTimer(secondsLeft) {
             clearInterval(timerInterval);
-            
+            if (timerSeconds === null) return;  // feature flag off: no timer
+            timeLeft = (secondsLeft === null || secondsLeft === undefined) ? timerSeconds : secondsLeft;
+            showTimeLeft();
+
             timerInterval = setInterval(() => {
-                timeLeft--;
-                const percentage = (timeLeft / timePerQuestion) * 100;
-                document.getElementById("timerFill").style.width = percentage + "%";
-                document.getElementById("timerText").textContent = timeLeft;
-                
+                timeLeft = Math.max(0, timeLeft - 1);
+                showTimeLeft();
+
                 if (timeLeft <= 0) {
                     clearInterval(timerInterval);
                     lockAnswers();

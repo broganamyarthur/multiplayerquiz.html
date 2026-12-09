@@ -16,6 +16,12 @@ param containerImage string
 param minReplicas int
 param redisName string
 
+@description('Question timer feature flag (US-13). To turn it off in production without redeploying code: az containerapp update --name ca-quiz-prod --resource-group rg-quiz-prod --set-env-vars FEATURE_QUESTION_TIMER=false')
+param featureQuestionTimer bool = true
+
+@description('Question timer length in seconds. UAT players asked for 15.')
+param questionTimerSeconds int = 15
+
 @secure()
 param databaseUrl string
 
@@ -140,6 +146,14 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
             {
               name: 'REDIS_URL'
               secretRef: 'redis-url'
+            }
+            {
+              name: 'FEATURE_QUESTION_TIMER'
+              value: string(featureQuestionTimer)
+            }
+            {
+              name: 'QUESTION_TIMER_SECONDS'
+              value: string(questionTimerSeconds)
             }
           ]
           probes: [
