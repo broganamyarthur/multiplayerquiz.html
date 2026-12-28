@@ -1,4 +1,4 @@
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 # Apply the latest Debian security patches on every build, so the image picks up
 # operating system fixes (such as libzstd1) without waiting for a new base image.
